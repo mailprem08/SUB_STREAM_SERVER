@@ -27,7 +27,9 @@ async function fetchAndMaskManifest(parts, search, clientUserAgent) {
     const type = upstream.headers.get("content-type") || "";
     let rewritten, contentType;
 
-    if (action !== "mpd" && (body.trimStart().startsWith("#EXTM3U") || pathname.endsWith(".m3u8") || pathname.endsWith(".m3u"))) {
+    // A playlist can use any filename suffix; require the actual HLS marker.
+    const isHls = /^#EXTM3U(?:[ \t]*\r?\n|[ \t]*$)/.test(body.trimStart());
+    if (action !== "mpd" && isHls) {
       rewritten = rewriteHls(body, finalUrl, action, mappings);
       contentType = "application/vnd.apple.mpegurl";
     } else if (pathname.endsWith(".mpd") || type.includes("dash+xml") || body.trimStart().startsWith("<MPD") || body.trimStart().startsWith("<?xml")) {

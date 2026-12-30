@@ -11,19 +11,50 @@ function inheritQuery(absolute, parentUrl) {
   return u.toString();
 }
 
+// A URI's role in an HLS manifest is defined by its tag, not by its filename.
+// In particular, variants/renditions may be .txt, .jpg, .woff2, or extensionless.
+const HLS_PLAYLIST_URI_TAGS = new Set([
+  "#EXT-X-MEDIA",
+  "#EXT-X-I-FRAME-STREAM-INF",
+  "#EXT-X-IMAGE-STREAM-INF",
+  "#EXT-X-RENDITION-REPORT"
+]);
+const HLS_RESOURCE_URI_TAGS = new Set([
+  "#EXT-X-KEY",
+  "#EXT-X-SESSION-KEY",
+  "#EXT-X-MAP",
+  "#EXT-X-PART",
+  "#EXT-X-PRELOAD-HINT",
+  "#EXT-X-SESSION-DATA"
+]);
+
 function rewriteHls(text, playlistUrl, action, mappings) {
+  let pendingUriRole = null;
+  const rewriteUri = (uri, role) => {
+    const absolute = inheritQuery(new URL(uri, playlistUrl).toString(), playlistUrl);
+    // Keep the legacy extension fallback only for unclassified/unknown tags.
+    // A declared media resource never becomes a playlist just because of its suffix.
+    return role === "playlist" || (role == null && isManifest(absolute))
+      ? makeMaskedUrl(absolute, "quality", mappings)
+      : segmentUrl(absolute, "seg", mappings);
+  };
+
   return text.split(/\r?\n/).map(line => {
     const value = line.trim();
     if (!value) return line;
     if (value.startsWith("#")) {
-      return line.replace(/URI="([^"]+)"/g, (_m, uri) => {
-        const absolute = inheritQuery(new URL(uri, playlistUrl).toString(), playlistUrl);
-        const target = isManifest(absolute) ? makeMaskedUrl(absolute, "quality", mappings) : segmentUrl(absolute, "seg", mappings);
-        return `URI="${target}"`;
-      });
+      const tag = value.split(":", 1)[0];
+      if (tag === "#EXT-X-STREAM-INF") pendingUriRole = "playlist";
+      else if (tag === "#EXTINF") pendingUriRole = "resource";
+
+      const attributeRole = HLS_PLAYLIST_URI_TAGS.has(tag) ? "playlist"
+        : HLS_RESOURCE_URI_TAGS.has(tag) ? "resource" : null;
+      return line.replace(/URI="([^"]+)"/g, (_m, uri) =>
+        `URI="${rewriteUri(uri, attributeRole)}"`);
     }
-    const absolute = inheritQuery(new URL(value, playlistUrl).toString(), playlistUrl);
-    return isManifest(absolute) ? makeMaskedUrl(absolute, "quality", mappings) : segmentUrl(absolute, "seg", mappings);
+    const role = pendingUriRole;
+    pendingUriRole = null;
+    return rewriteUri(value, role);
   }).join("\n");
 }
 
